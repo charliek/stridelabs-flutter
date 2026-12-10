@@ -61,6 +61,9 @@ Revert to the git dependency (pinned to a tag) before committing the app.
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs a matrix over the
-three package directories on every push to `main` and every PR, checking each
-with `dart format --set-exit-if-changed`, `flutter analyze`, and `flutter test`
-on Flutter 3.47.8.
+package directories on every push to `main` and every PR, checking each with
+`dart format --set-exit-if-changed`, `flutter analyze`, and `flutter test`.
+
+The Flutter version is pinned in [`.mise.toml`](.mise.toml) (3.47.8). CI
+installs it with `jdx/mise-action`, and `mise install` gives you the same
+version locally; change the version there and nowhere else.

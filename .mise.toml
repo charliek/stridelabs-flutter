@@ -1,0 +1,5 @@
+# Flutter for local work and CI. `mise install` puts this version on PATH;
+# CI installs the same version through jdx/mise-action, so this file is the
+# one place to change it.
+[tools]
+flutter = "3.47.8"

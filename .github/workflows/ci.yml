@@ -28,11 +28,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.47.8
-          channel: stable
-          cache: true
+      # Flutter version comes from .mise.toml at the repository root.
+      - uses: jdx/mise-action@v4
 
       - name: Install dependencies
         run: flutter pub get
