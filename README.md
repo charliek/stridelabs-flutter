@@ -64,8 +64,9 @@ Revert to the git dependency (pinned to a tag) before committing the app.
 package directories on every push to `main` and every PR, checking each with
 `dart format --set-exit-if-changed`, `flutter analyze`, and `flutter test`.
 
-The Flutter version is pinned in [`.mise.toml`](.mise.toml) (3.47.8). CI
-installs it with `jdx/mise-action`. Locally, `mise install` installs the same
-version, and with mise activated in your shell (`mise activate`) it is the
-`flutter` on your PATH here; without activation, run `mise exec -- flutter ...`.
-Change the version there and nowhere else.
+The Flutter version is pinned in [`.mise.toml`](.mise.toml). CI installs it
+with `jdx/mise-action`. Locally, `mise install` installs the same version. With
+mise activated in your shell (for example `eval "$(mise activate zsh)"` in
+`~/.zshrc`; see [mise's shell setup](https://mise.jdx.dev/getting-started.html))
+it is the `flutter` on your PATH here; without activation, run
+`mise exec -- flutter ...`. Change the version there and nowhere else.
