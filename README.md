@@ -65,5 +65,7 @@ package directories on every push to `main` and every PR, checking each with
 `dart format --set-exit-if-changed`, `flutter analyze`, and `flutter test`.
 
 The Flutter version is pinned in [`.mise.toml`](.mise.toml) (3.47.8). CI
-installs it with `jdx/mise-action`, and `mise install` gives you the same
-version locally; change the version there and nowhere else.
+installs it with `jdx/mise-action`. Locally, `mise install` installs the same
+version, and with mise activated in your shell (`mise activate`) it is the
+`flutter` on your PATH here; without activation, run `mise exec -- flutter ...`.
+Change the version there and nowhere else.
