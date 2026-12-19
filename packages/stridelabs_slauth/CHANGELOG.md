@@ -58,7 +58,7 @@
 - The token form is unchanged: `resource` is never sent to `/oauth2/token`.
 
 ### Upgrading from 0.5.0
-Optional: 0.5.0 code compiles and behaves as before. Five lines to adopt:
+Optional: 0.5.0 code compiles unchanged and its sign-in behaves as before (only the debug-only `HeadlessLogin` is stricter, and an empty `audience` now throws; see Changed). Five lines to adopt:
 1. Config: `SlauthConfig.withResource(resource: 'https://<app>/api', issuer: '<slauth base URL>', requireIssuer: true, appName: '<app>', ...)`.
 2. Own `buildAuthorizeUrl` call: pass `resource:` in place of `audience:` (or call `config.authorizeUrl(...)`).
 3. Callback: `config.parseCallback(uri, state: state, redirectUri: <this attempt's redirect>)`; exchange only an `AuthorizationCallbackCode`.
