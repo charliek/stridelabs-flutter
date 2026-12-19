@@ -51,7 +51,9 @@
   names the config's `resource` when it has one. It checks the callback with
   `config.parseCallback`: it now refuses a callback with a repeated `state`,
   `code` or `error`, and checks `iss` (at most once, and equal) when the
-  config has an issuer.
+  config has an issuer. The order changed too: 0.5.0 reported an `error`
+  before checking `state`; 0.6.0 checks `state` (and a configured `iss`)
+  first, so an error answer with the wrong state reads `state mismatch`.
   An `error` that is not a registered code now reads
   `authorize error: <unrecognized>`. It sends the config's `User-Agent` on its
   token calls.
