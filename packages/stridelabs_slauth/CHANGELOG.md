@@ -42,8 +42,11 @@
 ### Changed
 - `buildAuthorizeUrl`: `audience` is now optional and a new `resource` is
   accepted. Pass exactly one; both or neither, or a `resource` that is not an
-  absolute URI without a fragment, throws an `ArgumentError`. Callers that
-  pass `audience` are unchanged.
+  absolute URI without a fragment, throws an `ArgumentError`. So does an
+  empty `audience`, which is what a `withResource` config's `audience` reads
+  as: an app that keeps `audience: config.audience` after switching config
+  fails loudly instead of sending `audience=` and no `resource`. Callers that
+  pass a non-empty `audience` are unchanged.
 - `HeadlessLogin` builds its authorize URL with `config.authorizeUrl`, so it
   names the config's `resource` when it has one. It checks the callback with
   `config.parseCallback`: it now refuses a callback with a repeated `state`,

@@ -15,8 +15,10 @@ import 'slauth_config.dart';
 ///   still accepts and logs as old.
 ///
 /// Either way the token's `aud` is the app's word. Neither is ever defaulted to
-/// the client id. Throws an [ArgumentError] when both or neither are given, or
-/// when [resource] is not an absolute URI without a fragment (RFC 8707 §2).
+/// the client id. Throws an [ArgumentError] when both or neither are given, when
+/// [audience] is empty (what a [SlauthConfig.withResource] config's `audience`
+/// reads as), or when [resource] is not an absolute URI without a fragment
+/// (RFC 8707 §2).
 Uri buildAuthorizeUrl({
   required String slauthBaseUrl,
   required String clientId,
@@ -30,6 +32,16 @@ Uri buildAuthorizeUrl({
   if ((audience == null) == (resource == null)) {
     throw ArgumentError(
       'Pass exactly one of audience and resource to buildAuthorizeUrl.',
+    );
+  }
+  if (audience != null && audience.isEmpty) {
+    // A SlauthConfig.withResource config reads `audience` as '': an app that
+    // kept `audience: config.audience` would send `audience=` and no resource.
+    throw ArgumentError.value(
+      audience,
+      'audience',
+      'is empty; a SlauthConfig.withResource config has no audience, so pass '
+          'resource: config.resource',
     );
   }
   if (resource != null && Uri.tryParse(resource)?.isAbsolute != true) {

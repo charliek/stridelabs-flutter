@@ -128,6 +128,28 @@ void main() {
       );
     });
 
+    test('a withResource config\'s empty audience, passed on by an app that '
+        'kept `audience: config.audience`, is an ArgumentError, not '
+        '`audience=`', () {
+      expect(
+        () => buildAuthorizeUrl(
+          slauthBaseUrl: 'https://auth.test',
+          clientId: 'tapper',
+          redirectUri: 'tapper://auth/callback',
+          codeChallenge: 'chal',
+          state: 'st',
+          audience: _resourceConfig.audience,
+        ),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains('resource: config.resource'),
+          ),
+        ),
+      );
+    });
+
     for (final bad in ['tapper', '/api', 'https://tapper.test/api#frag']) {
       test('a resource that is not an absolute URI without a fragment '
           '("$bad") is an ArgumentError', () {

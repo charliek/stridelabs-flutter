@@ -337,7 +337,8 @@ in per build; nothing changes for an app that keeps its custom scheme.
    );
    await webAuth.authenticate(
      url: buildAuthorizeUrl(/* ... */ redirectUri: redirect /* ... */),
-     // ...with `resource:` or `audience:` (exactly one) among the arguments.
+     // ...with `resource: config.resource` (a withResource config's
+     // `audience` is '', which buildAuthorizeUrl refuses) or `audience:`.
      callbackUrlScheme: Uri.parse(redirect).scheme, // 'https' or 'myapp'
    );
    // ...check the callback with

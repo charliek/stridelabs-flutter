@@ -63,7 +63,8 @@ class SlauthConfig extends AuthConfig {
   /// The bare-word API audience the authorize request names (the token's
   /// `aud`). Separate from [clientId]; see the class doc. `''` for a config
   /// made with [SlauthConfig.withResource], whose request names [resource]
-  /// instead.
+  /// instead (`buildAuthorizeUrl` refuses an empty audience, so pass
+  /// `resource: config.resource` there).
   final String audience;
 
   /// The RFC 8707 resource indicator the authorize request names in place of
