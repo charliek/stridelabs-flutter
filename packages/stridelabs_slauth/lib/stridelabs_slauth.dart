@@ -5,11 +5,21 @@
 /// Public API:
 /// - [AuthConfig] — what the browser half needs (client id, redirect URI,
 ///   callback scheme, authorize URL, optional [EndSessionRequest]).
-/// - [SlauthConfig] — the slauth [AuthConfig]; `audience` is explicit, never
-///   the client id.
+/// - [SlauthConfig] — the slauth [AuthConfig]; the API is named explicitly,
+///   never the client id: an RFC 8707 `resource`
+///   ([SlauthConfig.withResource]) or a bare-word `audience`. Optional
+///   `issuer` / `requireIssuer` (the RFC 9207 `iss` check) and `appName` (the
+///   token endpoint's `User-Agent`).
+/// - [parseAuthorizationCallback] / [SlauthConfig.parseCallback] — check a
+///   sign-in callback's destination, `state`, `iss` and `error` before the code
+///   is used: an [AuthorizationCallback] ([AuthorizationCallbackCode],
+///   [AuthorizationCallbackError], [AuthorizationCallbackInvalid] with its
+///   [AuthorizationCallbackProblem]).
 /// - [Pkce] — S256 verifier/challenge + `state` generation.
 /// - [buildAuthorizeUrl] / [buildEndSessionUrl] — slauth URL builders
-///   (audience explicit).
+///   (`resource` or `audience`, explicit).
+/// - [slauthUserAgent] / [stridelabsSlauthVersion] — the token endpoint's
+///   `User-Agent`.
 /// - [WebAuth] / [FlutterWebAuth2Impl] / [WebAuthOptions] — system-browser
 ///   flow abstraction and its plugin options.
 /// - [chooseSignInRedirect] / [androidAuthTabBrowser] /
@@ -36,7 +46,8 @@
 /// - [HeadlessLogin] — DEBUG-ONLY headless password login (drives local E2E).
 ///
 /// Note: [HeadlessLogin] and its deps ([Pkce], [buildAuthorizeUrl],
-/// [SlauthConfig], [AuthConfig]) intentionally avoid `package:flutter/*` so
+/// [SlauthConfig], [AuthConfig], [parseAuthorizationCallback],
+/// [slauthUserAgent]) intentionally avoid `package:flutter/*` so
 /// they can run from a plain `dart run` tool; importing this barrel pulls the
 /// Flutter-dependent pieces, so tools that must `dart run` should import
 /// `src/headless_login.dart` (etc.) directly.
@@ -45,6 +56,7 @@ library;
 export 'src/auth_config.dart';
 export 'src/auth_errors.dart';
 export 'src/auth_tab.dart' hide authTabChannel;
+export 'src/authorization_callback.dart';
 export 'src/auth_service.dart';
 export 'src/authorize_url.dart';
 export 'src/default_browser.dart' show linuxDefaultBrowserCheck;
@@ -55,4 +67,5 @@ export 'src/pkce.dart';
 export 'src/slauth_config.dart';
 export 'src/token_endpoint.dart';
 export 'src/token_store.dart';
+export 'src/user_agent.dart';
 export 'src/web_auth.dart';

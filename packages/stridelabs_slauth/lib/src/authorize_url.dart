@@ -1,21 +1,44 @@
 import 'slauth_config.dart';
 
-/// Build the slauth (Ory Hydra) OAuth2 authorize URL for a PKCE S256 flow.
+/// Build the slauth OAuth2 authorize URL for a PKCE S256 flow.
 ///
 /// Targets slauth's `/oauth2/auth` endpoint directly. `offline_access` in the
-/// scope is required for slauth to issue a refresh token. [audience] is an
-/// **explicit** parameter — the issued access token carries it as `aud`, and
-/// a backend typically validates a specific `aud` (which differs from the
-/// client id), so it must never be silently defaulted to the client id.
+/// scope is required for slauth to issue a refresh token.
+///
+/// Name the API the access token is for with **exactly one** of:
+/// - [resource]: an RFC 8707 resource indicator, the app's API resource URI
+///   from slauth's `apps.yaml` (e.g. `https://tapper.stridelabs.ai/api`). The
+///   URL then carries `resource` and no `audience`. Needs slauth
+///   `v2026.12.15.2` or later in every environment the app signs in to: an
+///   older slauth answers a first-party `resource` with a 400.
+/// - [audience]: the bare-word audience (e.g. `tapper`), the shape slauth
+///   still accepts and logs as old.
+///
+/// Either way the token's `aud` is the app's word. Neither is ever defaulted to
+/// the client id. Throws an [ArgumentError] when both or neither are given, or
+/// when [resource] is not an absolute URI without a fragment (RFC 8707 §2).
 Uri buildAuthorizeUrl({
   required String slauthBaseUrl,
   required String clientId,
   required String redirectUri,
   required String codeChallenge,
   required String state,
-  required String audience,
+  String? audience,
+  String? resource,
   String scope = SlauthConfig.defaultScope,
 }) {
+  if ((audience == null) == (resource == null)) {
+    throw ArgumentError(
+      'Pass exactly one of audience and resource to buildAuthorizeUrl.',
+    );
+  }
+  if (resource != null && Uri.tryParse(resource)?.isAbsolute != true) {
+    throw ArgumentError.value(
+      resource,
+      'resource',
+      'must be an absolute URI without a fragment',
+    );
+  }
   return Uri.parse('$slauthBaseUrl/oauth2/auth').replace(
     queryParameters: {
       'response_type': 'code',
@@ -25,7 +48,8 @@ Uri buildAuthorizeUrl({
       'state': state,
       'code_challenge': codeChallenge,
       'code_challenge_method': 'S256',
-      'audience': audience,
+      'audience': ?audience,
+      'resource': ?resource,
     },
   );
 }

@@ -4,9 +4,10 @@ import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 
-import 'authorize_url.dart';
+import 'authorization_callback.dart';
 import 'pkce.dart';
 import 'slauth_config.dart';
+import 'user_agent.dart';
 
 // Debug-mode detection WITHOUT importing package:flutter/foundation — that would
 // pull dart:ui and make this library uncompilable under a plain `dart run` tool
@@ -38,6 +39,12 @@ class HeadlessLoginException implements Exception {
 /// exchanges the code at `/oauth2/token`. Returns the raw token response map —
 /// the same shape [AuthService.storeTokens] persists.
 ///
+/// The authorize request names the config's `resource`, or else its
+/// `audience`, as [SlauthConfig.authorizeUrl] does. The callback is checked by
+/// [SlauthConfig.parseCallback], so `iss` is checked when the config has an
+/// issuer. The token calls send the config's `User-Agent`
+/// ([SlauthConfig.appName]).
+///
 /// A hop that lands on slauth's consent page (`/consent?flow=`), which slauth
 /// shows first-party custom-scheme clients on every authorize, is approved
 /// through slauth's consent API on the user's behalf.
@@ -57,7 +64,8 @@ class HeadlessLoginException implements Exception {
 /// category, never passed through.
 class HeadlessLogin {
   HeadlessLogin({required this.config, Dio? dio, CookieJar? cookieJar})
-    : _jar = cookieJar ?? CookieJar() {
+    : _jar = cookieJar ?? CookieJar(),
+      _userAgent = slauthUserAgent(config.appName) {
     if (!kIsDebugMode) {
       throw StateError(
         'HeadlessLogin is debug-only and must not run in a '
@@ -80,6 +88,7 @@ class HeadlessLogin {
 
   final SlauthConfig config;
   final CookieJar _jar;
+  final String? _userAgent;
   late final Dio _dio;
 
   /// The `Origin` slauth's account and consent POSTs require: [config]'s base
@@ -88,28 +97,6 @@ class HeadlessLogin {
 
   /// Maximum manual redirect hops before giving up (the probe needs 5).
   static const _maxHops = 12;
-
-  /// OAuth2 (RFC 6749 §4.1.2.1) and OIDC Core (§3.1.2.6) authorization error
-  /// codes: the only `error` values a failure message may repeat. Anything
-  /// else in the callback's `error` is server-controlled text and is dropped.
-  static const _knownAuthorizeErrors = {
-    'invalid_request',
-    'unauthorized_client',
-    'access_denied',
-    'unsupported_response_type',
-    'invalid_scope',
-    'server_error',
-    'temporarily_unavailable',
-    'interaction_required',
-    'login_required',
-    'account_selection_required',
-    'consent_required',
-    'invalid_request_uri',
-    'invalid_request_object',
-    'request_not_supported',
-    'request_uri_not_supported',
-    'registration_not_supported',
-  };
 
   /// Run the full flow. Returns the parsed `/oauth2/token` response
   /// (`access_token`, `refresh_token`, `id_token`, `expires_in`, ...).
@@ -151,15 +138,9 @@ class HeadlessLogin {
     final redirect = Uri.parse(config.redirectUri);
     final pkce = Pkce.generate();
     final state = Pkce.generateState();
-    var url = buildAuthorizeUrl(
-      slauthBaseUrl: base,
-      clientId: config.clientId,
-      redirectUri: config.redirectUri,
-      codeChallenge: pkce.challenge,
-      state: state,
-      audience: config.audience,
-      scope: config.scope,
-    ).toString();
+    var url = config
+        .authorizeUrl(codeChallenge: pkce.challenge, state: state)
+        .toString();
 
     String? code;
     for (var hop = 0; hop < _maxHops; hop++) {
@@ -193,19 +174,18 @@ class HeadlessLogin {
       }
       url = Uri.parse(url).resolve(location).toString();
       if (_isRedirect(Uri.parse(url), redirect)) {
-        final q = Uri.parse(url).queryParameters;
-        final error = q['error'];
-        if (error != null) {
-          // Only a registered error code: the value is server-controlled.
-          final known = _knownAuthorizeErrors.contains(error);
-          throw HeadlessLoginException(
-            'authorize error: ${known ? error : '(unrecognized error code)'}',
-          );
+        switch (config.parseCallback(Uri.parse(url), state: state)) {
+          case AuthorizationCallbackCode(code: final c):
+            code = c;
+          case final AuthorizationCallbackError e:
+            // Only a registered error code: the value is server-controlled.
+            throw HeadlessLoginException('authorize error: ${e.loggableError}');
+          case AuthorizationCallbackInvalid(problem: final p):
+            throw HeadlessLoginException(switch (p) {
+              AuthorizationCallbackProblem.stateMismatch => 'state mismatch',
+              _ => 'callback refused: ${p.name}',
+            });
         }
-        if (q['state'] != state) {
-          throw HeadlessLoginException('state mismatch');
-        }
-        code = q['code'];
         break;
       }
     }
@@ -226,10 +206,7 @@ class HeadlessLogin {
         'client_id': config.clientId,
         'code_verifier': pkce.verifier,
       },
-      options: Options(
-        contentType: Headers.formUrlEncodedContentType,
-        responseType: ResponseType.json,
-      ),
+      options: _tokenOptions(),
     );
     if (tokenRes.statusCode != 200) {
       throw HeadlessLoginException(
@@ -292,10 +269,7 @@ class HeadlessLogin {
           'refresh_token': refreshToken,
           'client_id': config.clientId,
         },
-        options: Options(
-          contentType: Headers.formUrlEncodedContentType,
-          responseType: ResponseType.json,
-        ),
+        options: _tokenOptions(),
       );
       if (res.statusCode != 200) {
         throw HeadlessLoginException('refresh failed: ${res.statusCode}');
@@ -303,6 +277,14 @@ class HeadlessLogin {
       return _asMap(res.data, step);
     });
   }
+
+  /// A `/oauth2/token` POST: form-encoded, a JSON answer, and the config's
+  /// `User-Agent` when it names an app.
+  Options _tokenOptions() => Options(
+    contentType: Headers.formUrlEncodedContentType,
+    responseType: ResponseType.json,
+    headers: _userAgent == null ? null : {'User-Agent': _userAgent},
+  );
 
   /// Run [body], letting its own [HeadlessLoginException]s through and
   /// replacing anything else with a redacted one naming the current step.
