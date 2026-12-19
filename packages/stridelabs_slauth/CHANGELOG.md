@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.6.0 - Unreleased
+
+### Added
+- `SlauthConfig.withResource(resource:, ...)` and `SlauthConfig.resource`:
+  name the app's API with an RFC 8707 resource indicator, the API resource
+  URI from slauth's `apps.yaml` (`https://<the app's public host>/api`, e.g.
+  `https://tapper.stridelabs.ai/api`), in place of the bare-word `audience`.
+  The authorize URL then carries `resource` and no `audience`, and `audience`
+  is `''`. The token's `aud` is still the app's word. `SlauthConfig.new` and
+  its `audience` are unchanged and still work (slauth logs them as the old
+  shape; it is retired later).
+- `SlauthConfig.issuer` and `requireIssuer`: slauth's issuer identifier (its
+  discovery `issuer`, its base URL with no trailing slash, e.g.
+  `https://auth.stridelabs.ai`) turns on the RFC 9207 `iss` check; with
+  `requireIssuer`, a callback with no `iss` is refused. `requireIssuer`
+  without an `issuer` fails an assert.
+- `parseAuthorizationCallback(callback, redirectUri:, state:, issuer:,
+  requireIssuer:)` and `SlauthConfig.parseCallback(callback, state:,
+  redirectUri:)`: check one sign-in's callback before any code is exchanged,
+  in this order: destination (scheme, user info, host, port, path), `state`,
+  `code` and `error` (and `iss`, when an issuer is configured) each at most
+  once, `state`, `iss`, an error response, then exactly one non-empty `code`. The result is a sealed
+  `AuthorizationCallback`:
+  - `AuthorizationCallbackCode(code)`;
+  - `AuthorizationCallbackError(error)`, whose `loggableError` is the `error`
+    only when it is in `registeredAuthorizationErrors`, else
+    `<unrecognized>`; `error_description` is never kept;
+  - `AuthorizationCallbackInvalid(problem)`, with an
+    `AuthorizationCallbackProblem`: `wrongRedirect`, `malformed`,
+    `stateMismatch`, `issuerMismatch`, `issuerMissing` or `noCode`.
+  With no `issuer` (a provider that sends no `iss`) `iss` is not looked at.
+- `SlauthConfig.appName`, `slauthUserAgent(appName)` and
+  `stridelabsSlauthVersion`: with an `appName`, `HydraTokenEndpoint` and
+  `HeadlessLogin` send `User-Agent: stridelabs_slauth/<version> (<appName>)`
+  on their `/oauth2/token` requests, so slauth's log shows which app made a
+  request. It is not sent on the web, and an `appName` that cannot sit in an
+  HTTP comment (not printable ASCII, or with `(`, `)` or `\`) throws an
+  `ArgumentError`.
+
+### Changed
+- `buildAuthorizeUrl`: `audience` is now optional and a new `resource` is
+  accepted. Pass exactly one; both or neither, or a `resource` that is not an
+  absolute URI without a fragment, throws an `ArgumentError`. So does an
+  empty `audience`, which is what a `withResource` config's `audience` reads
+  as: an app that keeps `audience: config.audience` after switching config
+  fails loudly instead of sending `audience=` and no `resource`. Callers that
+  pass a non-empty `audience` are unchanged.
+- `HeadlessLogin` builds its authorize URL with `config.authorizeUrl`, so it
+  names the config's `resource` when it has one. It checks the callback with
+  `config.parseCallback`: it now refuses a callback with a repeated `state`,
+  `code` or `error`, and checks `iss` (at most once, and equal) when the
+  config has an issuer. The order changed too: 0.5.0 reported an `error`
+  before checking `state`; 0.6.0 checks `state` (and a configured `iss`)
+  first, so an error answer with the wrong state reads `state mismatch`.
+  An `error` that is not a registered code now reads
+  `authorize error: <unrecognized>`. It sends the config's `User-Agent` on its
+  token calls.
+- The token form is unchanged: `resource` is never sent to `/oauth2/token`.
+
+### Upgrading from 0.5.0
+Optional: 0.5.0 code compiles unchanged and its sign-in behaves as before (only the debug-only `HeadlessLogin` is stricter, and an empty `audience` now throws; see Changed). Five lines to adopt:
+1. Config: `SlauthConfig.withResource(resource: 'https://<app>/api', issuer: '<slauth base URL>', requireIssuer: true, appName: '<app>', ...)`.
+2. Own `buildAuthorizeUrl` call: pass `resource:` in place of `audience:` (or call `config.authorizeUrl(...)`).
+3. Callback: `config.parseCallback(uri, state: state, redirectUri: <this attempt's redirect>)`; exchange only an `AuthorizationCallbackCode`.
+4. `appName` sends `User-Agent: stridelabs_slauth/0.6.0 (<app>)` to `/oauth2/token` (not on the web), naming the app in slauth's log.
+5. Send `resource` only once slauth `v2026.12.15.2` runs everywhere the app signs in (older: 400), and report that floor to slauth.
+
 ## 0.5.0 - 2026-11-12
 
 ### Added

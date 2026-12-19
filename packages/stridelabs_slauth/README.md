@@ -21,16 +21,42 @@ dependencies:
 ## slauth (Hydra): the default
 
 ```dart
-const config = SlauthConfig(
-  baseUrl: 'https://auth.local.stridelabs.ai',
+const config = SlauthConfig.withResource(
+  baseUrl: 'https://auth.stridelabs.ai',
   clientId: 'myapp-mobile',
-  audience: 'myapp', // explicit; never the client id
+  resource: 'https://myapp.stridelabs.ai/api', // the app's API resource URI
   redirectUri: 'myapp://auth/callback',
   postLogoutUri: 'myapp://auth/logout',
+  issuer: 'https://auth.stridelabs.ai', // slauth's discovery `issuer`
+  requireIssuer: true,
+  appName: 'myapp', // names the app in the token `User-Agent`
 );
 
 final auth = AuthService(config: config, store: defaultTokenStore(appName: 'myapp'));
 ```
+
+The API the token is for is named explicitly, never defaulted to the client id:
+
+- `resource` (RFC 8707) is the app's API resource URI from slauth's
+  `apps.yaml`, `https://<the app's public host>/api` (tapper production:
+  `https://tapper.stridelabs.ai/api`). slauth `v2026.12.15.2` or later must be
+  running in every environment the app signs in to: an older slauth answers a
+  first-party `resource` with a `400 invalid_target`, so send `resource` only
+  once that release is everywhere, and tell the slauth owner the app now needs
+  it. An unknown or foreign `resource` is a `400 invalid_target` from any
+  slauth, as a JSON body, never a redirect.
+- `SlauthConfig(audience: 'myapp', ...)` still works and takes the same other
+  arguments. It sends the bare-word `audience`, which slauth accepts and logs
+  as the old shape; it is retired later.
+
+Either way the token's `aud` is the bare word (`["myapp"]`), and the token
+request does not change: `resource` is never sent to `/oauth2/token`.
+
+`issuer` is slauth's base URL as its discovery document gives it (no trailing
+slash), and turns on the `iss` check in [`parseCallback`](#the-callback-parsecallback).
+`requireIssuer` makes a callback with no `iss` an error, which is right for
+slauth, as it sends `iss` on every authorization response. Both are optional;
+without an `issuer` nothing about the callback check changes.
 
 `AuthService(config: ...)` talks to slauth's `/oauth2/token` through
 [`HydraTokenEndpoint`](lib/src/token_endpoint.dart), exactly as before this
@@ -49,9 +75,10 @@ package grew the endpoint seam: the same form posts, the same timeouts, the same
 | `authorizeUrl(codeChallenge:, state:)` | the authorize URL for one attempt |
 | `endSessionRequest(idTokenHint:)` | the RP-initiated logout step, or `null` for none (the default) |
 
-`SlauthConfig` is the slauth implementation; its fields, constructor and the
-`buildAuthorizeUrl` / `buildEndSessionUrl` functions are unchanged. A login
-flow written against `AuthConfig`:
+`SlauthConfig` is the slauth implementation. `buildAuthorizeUrl` takes exactly
+one of `audience` or `resource` (both or neither throws an `ArgumentError`), and
+`config.authorizeUrl` passes whichever the config was built with. A login flow
+written against `AuthConfig`:
 
 ```dart
 final pkce = Pkce.generate();
@@ -60,7 +87,7 @@ final callback = await webAuth.authenticate(
   url: config.authorizeUrl(codeChallenge: pkce.challenge, state: state),
   callbackUrlScheme: config.callbackUrlScheme,
 );
-// Validate scheme/host/path, `state` (strict equality) and `error` first.
+// Check the callback before exchanging the code: see the next section.
 final ok = await auth.exchangeAuthorizationCode(
   callback.queryParameters['code']!,
   codeVerifier: pkce.verifier,
@@ -79,6 +106,75 @@ authorizes at `https://api.workos.com/user_management/authorize` (or
 `response_type=code`, `code_challenge`, `code_challenge_method=S256`, `state`
 and `provider=authkit`, and has no end-session step (see the example in
 [`auth_config.dart`](lib/src/auth_config.dart)).
+
+## The callback: `parseCallback`
+
+The callback comes back through the browser, so it is checked before any code
+is exchanged. `SlauthConfig.parseCallback` (or the function behind it,
+`parseAuthorizationCallback`, for a provider that sends `iss` but is not
+slauth) runs these checks in order, and the first to fail decides:
+
+1. **Destination:** the callback's scheme, user info, host, port and path are
+   the redirect URI's. `parseCallback` uses `config.redirectUri`; pass
+   `redirectUri:` when the attempt used another (an App Link, below). A
+   redirect URI with a query of its own is not supported.
+2. **At most once:** `state`, `code` and `error` each appear at most once, and
+   so does `iss` when an `issuer` is configured; the query decodes. Only the
+   query is read, never the fragment.
+3. **State:** `state` is present and equal to this attempt's, exactly.
+4. **Issuer:** with an `issuer` configured, an `iss` that is present must equal
+   it exactly (a plain string comparison), and an absent one is refused when
+   `requireIssuer` is set. This applies to error responses too. With no
+   `issuer`, `iss` is not looked at.
+5. **Error response:** an `error` and no `code`.
+6. **Code:** exactly one non-empty `code`, and no `error`.
+
+The result is a sealed `AuthorizationCallback`, so a `switch` must cover all
+three cases:
+
+| Result | Meaning |
+| --- | --- |
+| `AuthorizationCallbackCode(code)` | every check passed; exchange `code` |
+| `AuthorizationCallbackError(error)` | an authorization error from this server (e.g. the user declined); log or show `loggableError`, which is `error` only when it is a registered OAuth2/OIDC code and `<unrecognized>` otherwise. `error_description` is dropped |
+| `AuthorizationCallbackInvalid(problem)` | not a trustworthy answer to this attempt; use nothing in it. `problem` is `wrongRedirect`, `malformed`, `stateMismatch`, `issuerMismatch`, `issuerMissing` or `noCode` |
+
+`iss` (RFC 9207) defends against a mix-up attack: an app that talks to more
+than one authorization server can be handed a callback, and a code, that
+another server issued. `state` cannot catch that, since the attacker can use
+the app's own `state`. Only the issuer tells the answers apart, so check it
+before the answer is believed, errors included. Set `requireIssuer` for slauth
+so a callback stripped of `iss` is refused rather than accepted.
+
+```dart
+final pkce = Pkce.generate();
+final state = Pkce.generateState();
+final callback = await webAuth.authenticate(
+  url: config.authorizeUrl(codeChallenge: pkce.challenge, state: state),
+  callbackUrlScheme: config.callbackUrlScheme,
+);
+
+switch (config.parseCallback(callback, state: state)) {
+  case AuthorizationCallbackCode(:final code):
+    final ok = await auth.exchangeAuthorizationCode(
+      code,
+      codeVerifier: pkce.verifier,
+      redirectUri: config.redirectUri,
+    );
+    if (!ok) showSignInFailed();
+  case AuthorizationCallbackError(:final loggableError):
+    // The user declined, or the server refused: nothing to exchange.
+    debugPrint('sign-in refused: $loggableError');
+  case AuthorizationCallbackInvalid(:final problem):
+    debugPrint('sign-in callback refused: ${problem.name}');
+    showSignInFailed();
+}
+```
+
+`AuthorizationCallbackCode` and `AuthorizationCallbackError` redact or limit
+what their `toString()` shows (`<redacted>` for the code, `loggableError` for
+the error), so logging a result is safe. `parseAuthorizationCallback` with
+`requireIssuer: true` and no `issuer` throws an `ArgumentError`; a
+`SlauthConfig` catches it earlier with an assert.
 
 ## The token half: `TokenEndpoint`
 
@@ -109,6 +205,17 @@ the Content-Type sniff misses). `TokenResponse.refreshToken` is a
 `""`). When the upstream does not return an expiry, fill `expiresAt` yourself
 (e.g. from the access token's `exp`); with no expiry, `isTokenExpired` is always
 true and no proactive refresh is scheduled.
+
+### `User-Agent`
+
+With `SlauthConfig.appName` set, `HydraTokenEndpoint` (and `HeadlessLogin`'s
+token calls) send `User-Agent: stridelabs_slauth/<version> (<appName>)`, so
+slauth's log shows which app made a token request. `slauthUserAgent(appName)`
+builds the string and `stridelabsSlauthVersion` is the version in it. Nothing
+is sent when `appName` is null or blank, or on the web, where the browser sets
+that header. An `appName` that cannot sit in an HTTP comment (anything but
+printable ASCII, or a `(`, `)` or `\`) throws an `ArgumentError`. A custom
+`TokenEndpoint` sends whatever it chooses.
 
 ### Typed errors
 
@@ -232,9 +339,13 @@ in per build; nothing changes for an app that keeps its custom scheme.
    );
    await webAuth.authenticate(
      url: buildAuthorizeUrl(/* ... */ redirectUri: redirect /* ... */),
+     // ...with `resource: config.resource` (a withResource config's
+     // `audience` is '', which buildAuthorizeUrl refuses) or `audience:`.
      callbackUrlScheme: Uri.parse(redirect).scheme, // 'https' or 'myapp'
    );
-   // ...and exchange the code with the same `redirect`.
+   // ...check the callback with
+   // `config.parseCallback(callback, state: state, redirectUri: redirect)`
+   // and exchange the code with the same `redirect`.
    ```
    `chooseSignInRedirect` returns the App Link only on Android 12 (API 31)
    or later (see "Use it on Android 12" below), and only when the browser
@@ -391,7 +502,8 @@ decides on which platforms to use it (it is proven on Linux).
 - **What stays in the app:** the provider's config (client id, authorize URL,
   the registered redirect and its port), the callback validation (destination,
   `state` strictly equal, at most one `state`/`code`/`error`, an `error`
-  mapped before any exchange), the landing page's wording, the messages for
+  mapped before any exchange; `parseAuthorizationCallback` does these
+  checks), the landing page's wording, the messages for
   each failure, and the choice of platforms.
 
 ## Logging
@@ -495,6 +607,14 @@ marker, so upgrading signs nobody out.
 `{email, password}`, which sets the session cookie) and then drives the PKCE
 redirect chain without a browser, for local E2E. It throws if constructed in a
 release or profile build. Persist its result with `AuthService.storeTokens`.
+
+It authorizes through `config.authorizeUrl` (so it names the config's
+`resource`, or else its `audience`), checks each callback with
+`config.parseCallback` and sends the config's `User-Agent` on its token calls.
+A callback with a repeated `state`, `code` or `error` (or `iss`, when the
+config has an issuer) is refused
+(`callback refused: malformed`), and an `error` that is not a registered code
+reads `authorize error: <unrecognized>`.
 
 If a hop lands on slauth's consent page (`/consent?flow=...`, shown to
 first-party custom-scheme clients on every authorize), it approves the request

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stridelabs_slauth/src/headless_login.dart';
 import 'package:stridelabs_slauth/src/slauth_config.dart';
+import 'package:stridelabs_slauth/src/user_agent.dart';
 
 const _config = SlauthConfig(
   baseUrl: 'https://auth.test',
@@ -66,6 +67,7 @@ class _ReplayAdapter implements HttpClientAdapter {
   final ResponseBody Function(String redirectTo)? accept;
 
   final List<RequestOptions> acceptRequests = [];
+  final List<RequestOptions> tokenRequests = [];
   final List<RequestOptions> loginRequests = [];
 
   /// Builds the callback query string from the observed `state`. Defaults to a
@@ -155,6 +157,7 @@ class _ReplayAdapter implements HttpClientAdapter {
     }
 
     if (method == 'POST' && path == '/oauth2/token') {
+      tokenRequests.add(options);
       return _json(200, {
         'access_token': _makeJwt(_identity),
         'refresh_token': 'refresh-token-1',
@@ -520,6 +523,96 @@ void main() {
         expect(adapter.acceptRequests, isEmpty);
       });
     }
+  });
+
+  group('HeadlessLogin with a resource, an issuer and an app name', () {
+    const issuer = 'https://auth.test';
+    const resourceConfig = SlauthConfig.withResource(
+      baseUrl: 'https://auth.test',
+      clientId: 'tapper',
+      resource: 'https://tapper.stridelabs.ai/api',
+      redirectUri: 'tapper://auth/callback',
+      postLogoutUri: 'tapper://auth/logout',
+      issuer: issuer,
+      requireIssuer: true,
+      appName: 'tapper',
+    );
+    final iss = Uri.encodeQueryComponent(issuer);
+
+    test('the authorize request names the resource and no audience; iss '
+        'equal passes; the token call names the app', () async {
+      final adapter = _ReplayAdapter(
+        redirectUri: resourceConfig.redirectUri,
+        callbackQuery: (state) => 'code=AUTH-CODE-123&state=$state&iss=$iss',
+      );
+      final tokens = await _buildLogin(
+        adapter,
+        config: resourceConfig,
+      ).login(email: 'a@b', password: 'p');
+      expect(tokens['access_token'], isA<String>());
+
+      final authorize = Uri.parse(adapter._authorizeUrl!).queryParameters;
+      expect(authorize['resource'], 'https://tapper.stridelabs.ai/api');
+      expect(authorize, isNot(contains('audience')));
+
+      final token = adapter.tokenRequests.single;
+      expect(
+        token.headers['User-Agent'],
+        'stridelabs_slauth/$stridelabsSlauthVersion (tapper)',
+      );
+      expect((token.data as Map).keys.toList(), [
+        'grant_type',
+        'code',
+        'redirect_uri',
+        'client_id',
+        'code_verifier',
+      ]);
+    });
+
+    for (final (name, query, message) in [
+      (
+        'iss from another issuer',
+        'code=AUTH-CODE-123&iss=https%3A%2F%2Fevil.test',
+        'issuerMismatch',
+      ),
+      ('no iss when it is required', 'code=AUTH-CODE-123', 'issuerMissing'),
+      (
+        'an error answer from another issuer',
+        'error=access_denied&iss=https%3A%2F%2Fevil.test',
+        'issuerMismatch',
+      ),
+    ]) {
+      test('$name: refused before any token call', () async {
+        final adapter = _ReplayAdapter(
+          redirectUri: resourceConfig.redirectUri,
+          callbackQuery: (state) => '$query&state=$state',
+        );
+        await expectLater(
+          _buildLogin(
+            adapter,
+            config: resourceConfig,
+          ).login(email: 'a@b', password: 'p'),
+          throwsA(
+            isA<HeadlessLoginException>().having(
+              (e) => e.message,
+              'message',
+              'callback refused: $message',
+            ),
+          ),
+        );
+        expect(adapter.requestLog, isNot(contains('POST /oauth2/token')));
+      });
+    }
+
+    test('an audience config with no app name sends no User-Agent of its '
+        'own, and its authorize request names the audience', () async {
+      final adapter = _ReplayAdapter(redirectUri: _config.redirectUri);
+      await _buildLogin(adapter).login(email: 'a@b', password: 'p');
+      expect(adapter.tokenRequests.single.headers['User-Agent'], isNull);
+      final authorize = Uri.parse(adapter._authorizeUrl!).queryParameters;
+      expect(authorize['audience'], 'slaudio');
+      expect(authorize, isNot(contains('resource')));
+    });
   });
 }
 

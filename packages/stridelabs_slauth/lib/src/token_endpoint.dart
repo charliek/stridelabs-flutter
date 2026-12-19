@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import 'auth_errors.dart';
 import 'slauth_config.dart';
+import 'user_agent.dart';
 
 /// What a [TokenEndpoint.exchange] needs to turn an authorization code into a
 /// session: the code, the PKCE verifier that authenticates it, and the redirect
@@ -224,12 +225,19 @@ abstract class TokenEndpoint {
 /// before any error body is decoded, whatever the injected client's own
 /// `validateStatus` / `receiveDataWhenStatusError`: a permissive client, or a
 /// 401 whose body is not valid JSON, still yields [AuthUnauthorized].
+///
+/// With [SlauthConfig.appName] set, every request carries
+/// `User-Agent: stridelabs_slauth/<version> (<appName>)` (not on the web).
+/// The form is the same whether the config names an audience or a resource:
+/// neither is sent here.
 class HydraTokenEndpoint implements TokenEndpoint {
   /// Posts to `${config.baseUrl}/oauth2/token`. Pass [dio] to inject a client
   /// (tests); it is used as-is, so its `baseUrl` must point at slauth. Its
-  /// status policy is overridden per request (see the class doc).
+  /// status policy is overridden per request (see the class doc). Throws an
+  /// [ArgumentError] when [SlauthConfig.appName] cannot be sent as a header.
   HydraTokenEndpoint({required SlauthConfig config, Dio? dio})
     : _clientId = config.clientId,
+      _userAgent = slauthUserAgent(config.appName),
       _dio =
           dio ??
           Dio(
@@ -248,6 +256,7 @@ class HydraTokenEndpoint implements TokenEndpoint {
 
   final Dio _dio;
   final String _clientId;
+  final String? _userAgent;
 
   @override
   Future<TokenResponse> exchange(TokenExchangeRequest request) => _post({
@@ -273,6 +282,7 @@ class HydraTokenEndpoint implements TokenEndpoint {
         data: form,
         options: Options(
           contentType: Headers.formUrlEncodedContentType,
+          headers: _userAgent == null ? null : {'User-Agent': _userAgent},
           // Force a JSON decode: when Hydra's Content-Type comes back without
           // the exact `application/json` Dio sniffs for (e.g. behind a proxy),
           // Dio falls through to a raw String; TokenResponse.fromBody parses
