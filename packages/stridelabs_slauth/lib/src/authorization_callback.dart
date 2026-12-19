@@ -56,11 +56,12 @@ final class AuthorizationCallbackInvalid extends AuthorizationCallback {
 /// Why [parseAuthorizationCallback] refused a callback, in the order the checks
 /// run.
 enum AuthorizationCallbackProblem {
-  /// The callback's scheme, host, port or path is not the redirect URI's.
+  /// The callback's scheme, user info, host, port or path is not the redirect
+  /// URI's.
   wrongRedirect,
 
-  /// `state`, `code`, `error` or `iss` appears more than once, or the query
-  /// does not decode.
+  /// `state`, `code` or `error` (and `iss`, when an issuer is configured)
+  /// appears more than once, or the query does not decode.
   malformed,
 
   /// `state` is missing or is not this attempt's.
@@ -103,10 +104,13 @@ const Set<String> registeredAuthorizationErrors = {
 /// is exchanged. The checks run in this order, and the first that fails
 /// decides:
 ///
-/// 1. **Destination:** the scheme, host, port and path equal [redirectUri]'s
-///    (the browser hands back the first URL with the redirect's scheme).
-/// 2. **Parameters:** `state`, `code`, `error` and `iss` each appear at most
-///    once, and the query decodes.
+/// 1. **Destination:** the scheme, user info, host, port and path equal
+///    [redirectUri]'s (the browser hands back the first URL with the
+///    redirect's scheme). A [redirectUri] with a query of its own is not
+///    supported: its parameters are not compared.
+/// 2. **Parameters:** `state`, `code` and `error` each appear at most once,
+///    and so does `iss` when an [issuer] is configured; the query decodes.
+///    Only the query is read: a fragment can supply nothing.
 /// 3. **State:** `state` is present and equals [state] exactly.
 /// 4. **Issuer** (RFC 9207), on success and error responses alike. With an
 ///    [issuer]: an `iss` that is present must equal it exactly (a simple
@@ -133,6 +137,7 @@ AuthorizationCallback parseAuthorizationCallback(
   // 1. The destination, the port included.
   final expected = Uri.parse(redirectUri);
   if (callback.scheme != expected.scheme ||
+      callback.userInfo != expected.userInfo ||
       callback.host != expected.host ||
       callback.port != expected.port ||
       callback.path != expected.path) {
@@ -148,7 +153,8 @@ AuthorizationCallback parseAuthorizationCallback(
       AuthorizationCallbackProblem.malformed,
     );
   }
-  for (final name in const ['state', 'code', 'error', 'iss']) {
+  // `iss` only when it is checked: with no issuer, nothing about it changes.
+  for (final name in ['state', 'code', 'error', if (issuer != null) 'iss']) {
     if ((params[name]?.length ?? 0) > 1) {
       return const AuthorizationCallbackInvalid(
         AuthorizationCallbackProblem.malformed,

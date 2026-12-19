@@ -114,11 +114,13 @@ is exchanged. `SlauthConfig.parseCallback` (or the function behind it,
 `parseAuthorizationCallback`, for a provider that sends `iss` but is not
 slauth) runs these checks in order, and the first to fail decides:
 
-1. **Destination:** the callback's scheme, host, port and path are the redirect
-   URI's. `parseCallback` uses `config.redirectUri`; pass `redirectUri:` when
-   the attempt used another (an App Link, below).
-2. **At most once:** `state`, `code`, `error` and `iss` each appear at most
-   once, and the query decodes.
+1. **Destination:** the callback's scheme, user info, host, port and path are
+   the redirect URI's. `parseCallback` uses `config.redirectUri`; pass
+   `redirectUri:` when the attempt used another (an App Link, below). A
+   redirect URI with a query of its own is not supported.
+2. **At most once:** `state`, `code` and `error` each appear at most once, and
+   so does `iss` when an `issuer` is configured; the query decodes. Only the
+   query is read, never the fragment.
 3. **State:** `state` is present and equal to this attempt's, exactly.
 4. **Issuer:** with an `issuer` configured, an `iss` that is present must equal
    it exactly (a plain string comparison), and an absent one is refused when
@@ -609,7 +611,8 @@ release or profile build. Persist its result with `AuthService.storeTokens`.
 It authorizes through `config.authorizeUrl` (so it names the config's
 `resource`, or else its `audience`), checks each callback with
 `config.parseCallback` and sends the config's `User-Agent` on its token calls.
-A callback with a repeated `state`, `code`, `error` or `iss` is refused
+A callback with a repeated `state`, `code` or `error` (or `iss`, when the
+config has an issuer) is refused
 (`callback refused: malformed`), and an `error` that is not a registered code
 reads `authorize error: <unrecognized>`.
 

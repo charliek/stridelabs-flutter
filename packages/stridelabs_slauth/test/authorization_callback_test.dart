@@ -113,9 +113,44 @@ void main() {
 
         test('a wrong state is refused before the issuer is looked at', () {
           final wrong = query.replaceFirst(_state, 'other-state');
+          for (final iss in [_encodedIssuer, 'https%3A%2F%2Fevil.example']) {
+            expect(
+              _parse(_cb('$wrong&iss=$iss'), issuer: _issuer),
+              _invalid(AuthorizationCallbackProblem.stateMismatch),
+            );
+          }
           expect(
-            _parse(_cb('$wrong&iss=$_encodedIssuer'), issuer: _issuer),
+            _parse(_cb(wrong), issuer: _issuer, requireIssuer: true),
             _invalid(AuthorizationCallbackProblem.stateMismatch),
+          );
+        });
+
+        test('no issuer configured: a repeated iss changes nothing either', () {
+          expect(_parse(_cb('$query&iss=a&iss=b')), accepted);
+        });
+
+        test('an encoded name that decodes to iss is iss', () {
+          expect(
+            _parse(
+              _cb('$query&%69ss=https%3A%2F%2Fevil.example'),
+              issuer: _issuer,
+            ),
+            _invalid(AuthorizationCallbackProblem.issuerMismatch),
+          );
+          expect(
+            _parse(_cb('$query&iss=$_encodedIssuer&%69ss='), issuer: _issuer),
+            _invalid(AuthorizationCallbackProblem.malformed),
+          );
+        });
+
+        test('a fragment cannot supply iss', () {
+          expect(
+            _parse(
+              Uri.parse('$_redirect?$query#iss=$_encodedIssuer'),
+              issuer: _issuer,
+              requireIssuer: true,
+            ),
+            _invalid(AuthorizationCallbackProblem.issuerMissing),
           );
         });
       });
@@ -135,6 +170,7 @@ void main() {
       ('another host', 'tapper://evil/callback?code=c&state=$_state'),
       ('another path', 'tapper://auth/callback2?code=c&state=$_state'),
       ('a port', 'tapper://auth:1/callback?code=c&state=$_state'),
+      ('user info', 'tapper://user@auth/callback?code=c&state=$_state'),
     ]) {
       test('$name: wrongRedirect', () {
         expect(
@@ -178,6 +214,7 @@ void main() {
     for (final (name, query) in [
       ('state', 'code=c&state=$_state&state=$_state'),
       ('code', 'code=c&code=c&state=$_state'),
+      ('code (one empty)', 'code=c&code=&state=$_state'),
       ('error', 'error=e&error=e&state=$_state'),
     ]) {
       test('$name twice: malformed, even with equal values', () {

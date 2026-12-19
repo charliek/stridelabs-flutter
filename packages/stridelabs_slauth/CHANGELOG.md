@@ -19,9 +19,9 @@
 - `parseAuthorizationCallback(callback, redirectUri:, state:, issuer:,
   requireIssuer:)` and `SlauthConfig.parseCallback(callback, state:,
   redirectUri:)`: check one sign-in's callback before any code is exchanged,
-  in this order: destination (scheme, host, port, path), `state`, `code`,
-  `error` and `iss` each at most once, `state`, `iss`, an error response, then
-  exactly one non-empty `code`. The result is a sealed
+  in this order: destination (scheme, user info, host, port, path), `state`,
+  `code` and `error` (and `iss`, when an issuer is configured) each at most
+  once, `state`, `iss`, an error response, then exactly one non-empty `code`. The result is a sealed
   `AuthorizationCallback`:
   - `AuthorizationCallbackCode(code)`;
   - `AuthorizationCallbackError(error)`, whose `loggableError` is the `error`
@@ -50,7 +50,8 @@
 - `HeadlessLogin` builds its authorize URL with `config.authorizeUrl`, so it
   names the config's `resource` when it has one. It checks the callback with
   `config.parseCallback`: it now refuses a callback with a repeated `state`,
-  `code`, `error` or `iss`, and checks `iss` when the config has an issuer.
+  `code` or `error`, and checks `iss` (at most once, and equal) when the
+  config has an issuer.
   An `error` that is not a registered code now reads
   `authorize error: <unrecognized>`. It sends the config's `User-Agent` on its
   token calls.
