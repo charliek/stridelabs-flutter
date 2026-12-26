@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stridelabs_slauth/stridelabs_slauth.dart';
 
@@ -129,50 +130,61 @@ void main() {
       expect(rig.forced, 1);
     });
 
+    // Fake time, and only microtasks run: any wait at all, however short, shows.
     test('it hangs: logout does not wait, and a late failure goes '
-        'nowhere', () async {
-      final rig = _Rig();
-      await seedSession(rig.svc, rig.store);
-      final gate = Completer<void>();
-      rig.revoking.onRevoke = (_) => gate.future;
+        'nowhere', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        unawaited(seedSession(rig.svc, rig.store));
+        async.flushMicrotasks();
+        final gate = Completer<void>();
+        rig.revoking.onRevoke = (_) => gate.future;
 
-      var done = false;
-      unawaited(rig.svc.logout().then((_) => done = true));
-      await pumpEventQueue(); // no time passes: any wait at all shows
-      expect(done, isTrue);
-      expect(rig.revoking.revokes, ['r0']);
-      rig.expectSignedOut();
-      expect(rig.forced, 1);
+        var done = false;
+        unawaited(rig.svc.logout().then((_) => done = true));
+        async.flushMicrotasks();
+        expect(done, isTrue);
+        expect(rig.revoking.revokes, ['r0']);
+        rig.expectSignedOut();
+        expect(rig.forced, 1);
 
-      gate.completeError(StateError('late'));
-      await pumpEventQueue();
+        gate.completeError(StateError('late'));
+        async.flushMicrotasks();
+      });
     });
 
     test('it hangs after a dead grant: the refresh answers, and a new sign-in '
-        'stands', () async {
-      final rig = _Rig();
-      await seedSession(rig.svc, rig.store);
-      rig.endpoint.onRefresh = (_) async =>
-          throw const AuthUnauthorized(statusCode: 400);
-      final gate = Completer<void>();
-      rig.revoking.onRevoke = (_) => gate.future;
+        'stands', () {
+      fakeAsync((async) {
+        final rig = _Rig();
+        unawaited(seedSession(rig.svc, rig.store));
+        async.flushMicrotasks();
+        rig.endpoint.onRefresh = (_) async =>
+            throw const AuthUnauthorized(statusCode: 400);
+        final gate = Completer<void>();
+        rig.revoking.onRevoke = (_) => gate.future;
 
-      RefreshOutcome? outcome;
-      unawaited(rig.svc.refreshSession().then((o) => outcome = o));
-      await pumpEventQueue();
-      expect(outcome, RefreshOutcome.unauthorized);
-      await rig.svc.storeTokens({
-        'access_token': 'a1',
-        'refresh_token': 'r1',
-        'expires_in': 900,
+        RefreshOutcome? outcome;
+        unawaited(rig.svc.refreshSession().then((o) => outcome = o));
+        async.flushMicrotasks();
+        expect(outcome, RefreshOutcome.unauthorized);
+
+        unawaited(
+          rig.svc.storeTokens({
+            'access_token': 'a1',
+            'refresh_token': 'r1',
+            'expires_in': 900,
+          }),
+        );
+        async.flushMicrotasks();
+        gate.complete();
+        async.flushMicrotasks();
+
+        expect(rig.svc.accessToken, 'a1');
+        expect(rig.store.data[kRefresh], 'r1');
+        expect(rig.revoking.revokes, ['r0']);
+        rig.svc.dispose();
       });
-      gate.complete();
-      await pumpEventQueue();
-
-      expect(rig.svc.accessToken, 'a1');
-      expect(rig.store.data[kRefresh], 'r1');
-      expect(rig.revoking.revokes, ['r0']);
-      rig.svc.dispose();
     });
   });
 
