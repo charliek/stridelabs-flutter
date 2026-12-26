@@ -222,10 +222,10 @@ abstract class TokenEndpoint {
 /// Separate from [TokenEndpoint] so that an endpoint without it is still
 /// complete: signing out then only clears this device's copy.
 abstract interface class TokenRevoker {
-  /// Revoke [refreshToken] at the server. Completes when the server has
-  /// accepted it; throws otherwise. `AuthService.logout` calls it once, waits a
-  /// bounded time and ignores a failure, so it needs neither retries nor a
-  /// timeout of its own.
+  /// Revoke [refreshToken] at the server, with any token rotated from it: a
+  /// refresh may be in flight. Completes when the server has accepted it;
+  /// throws otherwise. `AuthService.logout` calls it once, doesn't wait for it
+  /// and only logs a failure.
   Future<void> revoke(String refreshToken);
 }
 

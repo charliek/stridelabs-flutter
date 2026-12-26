@@ -256,6 +256,7 @@ void main() {
         test('revoke on logout: ${failure.key}', () async {
           final svc = await hydraService(failure.value);
           await svc.logout();
+          await pumpEventQueue(); // nothing waits for the revocation
           expect(svc.isAuthenticated, isFalse);
           expectNoCanary();
           svc.dispose();

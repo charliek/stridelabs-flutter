@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stridelabs_slauth/stridelabs_slauth.dart';
 
@@ -68,25 +67,6 @@ void main() {
       expect(rig.revoking.revokes, ['r1']);
     });
 
-    test('and waits for the answer', () async {
-      final rig = _Rig();
-      await seedSession(rig.svc, rig.store);
-      final gate = Completer<void>();
-      rig.revoking.onRevoke = (_) => gate.future;
-      var done = false;
-
-      final out = rig.svc.logout().then((_) => done = true);
-      await pumpEventQueue();
-
-      // Signed out already; only the wait is left.
-      rig.expectSignedOut();
-      expect(rig.forced, 1, reason: 'the app hears before the wait');
-      expect(done, isFalse);
-
-      gate.complete();
-      await out;
-    });
-
     test('with a refresh in flight: its answer is discarded', () async {
       final rig = _Rig();
       await seedSession(rig.svc, rig.store);
@@ -149,31 +129,47 @@ void main() {
       expect(rig.forced, 1);
     });
 
-    test('it hangs: logout ends at revokeTimeout, and a failure after that '
-        'goes nowhere', () {
-      fakeAsync((async) {
-        final rig = _Rig();
-        unawaited(seedSession(rig.svc, rig.store));
-        async.flushMicrotasks();
-        final gate = Completer<void>();
-        rig.revoking.onRevoke = (_) => gate.future;
-        var done = false;
+    test('it hangs: logout does not wait, and a late failure goes '
+        'nowhere', () async {
+      final rig = _Rig();
+      await seedSession(rig.svc, rig.store);
+      final gate = Completer<void>();
+      rig.revoking.onRevoke = (_) => gate.future;
 
-        unawaited(rig.svc.logout().then((_) => done = true));
-        async.flushMicrotasks();
-        rig.expectSignedOut();
+      await rig.svc.logout().timeout(const Duration(seconds: 5));
+      expect(rig.revoking.revokes, ['r0']);
+      rig.expectSignedOut();
+      expect(rig.forced, 1);
 
-        async.elapse(
-          AuthService.revokeTimeout - const Duration(milliseconds: 1),
-        );
-        expect(done, isFalse);
-        async.elapse(const Duration(milliseconds: 1));
-        expect(done, isTrue);
+      gate.completeError(StateError('late'));
+      await pumpEventQueue();
+    });
 
-        gate.completeError(StateError('late'));
-        async.flushMicrotasks();
-        expect(async.pendingTimers, isEmpty);
+    test('it hangs after a dead grant: the refresh answers, and a new sign-in '
+        'stands', () async {
+      final rig = _Rig();
+      await seedSession(rig.svc, rig.store);
+      rig.endpoint.onRefresh = (_) async =>
+          throw const AuthUnauthorized(statusCode: 400);
+      final gate = Completer<void>();
+      rig.revoking.onRevoke = (_) => gate.future;
+
+      expect(
+        await rig.svc.refreshSession().timeout(const Duration(seconds: 5)),
+        RefreshOutcome.unauthorized,
+      );
+      await rig.svc.storeTokens({
+        'access_token': 'a1',
+        'refresh_token': 'r1',
+        'expires_in': 900,
       });
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(rig.svc.accessToken, 'a1');
+      expect(rig.store.data[kRefresh], 'r1');
+      expect(rig.revoking.revokes, ['r0']);
+      rig.svc.dispose();
     });
   });
 
@@ -207,6 +203,7 @@ void main() {
       );
 
       await svc.logout();
+      await pumpEventQueue();
 
       final request = adapter.requests.single;
       expect(request.options.method, 'POST');
@@ -251,6 +248,7 @@ void main() {
         final adapter = ScriptedAdapter(responder);
         final (svc, store) = await signedIn(adapter);
         await svc.logout();
+        await pumpEventQueue();
         expect(adapter.requests, hasLength(1));
         expect(svc.isAuthenticated, isFalse);
         expect(store.data, isEmpty);
@@ -266,6 +264,7 @@ void main() {
       final (svc, store) = await signedIn(adapter);
 
       expect(await svc.refreshSession(), RefreshOutcome.unauthorized);
+      await pumpEventQueue();
 
       expect(adapter.requests.map((r) => r.options.uri.path), [
         '/oauth2/token',

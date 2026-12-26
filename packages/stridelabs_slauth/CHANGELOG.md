@@ -8,17 +8,17 @@
   slauth's `POST /oauth2/revoke` (RFC 7009: `token`, `token_type_hint`,
   `client_id`). A custom `TokenEndpoint` without it compiles and signs out as
   before.
-- `AuthService.revokeTimeout` (3 seconds) and `HydraTokenEndpoint.revokePath`.
+- `HydraTokenEndpoint.revokePath`.
 
 ### Changed
 - `AuthService.logout()` revokes the refresh token at the server when the
   endpoint is a `TokenRevoker`, so with slauth a copy of the token taken
   earlier stops working at sign-out; before, it kept working until it expired
-  (up to 30 days). Best effort and tried once: the tokens are cleared from
-  memory and the store without waiting for the server, and a failure is only
-  logged. `logout()` may now take up to `revokeTimeout` longer to complete;
-  `onForceLogout` fires before that wait. This includes the `logout()` after a
-  refresh the server refused. No app code changes.
+  (up to 30 days). Best effort: requested once, never waited for, and a
+  failure is only logged, so `logout()` completes when it did before. This
+  includes the `logout()` after a refresh the server refused. No app code
+  changes. On by default because it closes a gap in signing out; to opt out,
+  pass `AuthService.withEndpoint` an endpoint that is not a `TokenRevoker`.
 
 ## 0.6.0 - 2026-12-19
 
