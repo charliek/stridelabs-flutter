@@ -105,6 +105,21 @@ class FakeEndpoint extends TokenEndpoint {
   }
 }
 
+/// A [FakeEndpoint] whose server can also revoke. [onRevoke] unset accepts.
+class FakeRevokingEndpoint extends FakeEndpoint implements TokenRevoker {
+  FakeRevokingEndpoint({super.onExchange, super.onRefresh, this.onRevoke});
+
+  Future<void> Function(String refreshToken)? onRevoke;
+
+  final List<String> revokes = [];
+
+  @override
+  Future<void> revoke(String refreshToken) async {
+    revokes.add(refreshToken);
+    await onRevoke?.call(refreshToken);
+  }
+}
+
 TokenResponse tokens(
   String access, {
   RefreshTokenField refresh = const RefreshTokenAbsent(),

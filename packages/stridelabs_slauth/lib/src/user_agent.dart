@@ -6,7 +6,7 @@ library;
 
 /// This package's version, as its `pubspec.yaml` says (a test holds the two
 /// together).
-const String stridelabsSlauthVersion = '0.6.0';
+const String stridelabsSlauthVersion = '0.7.0';
 
 /// Flutter's `kIsWeb`, without importing `package:flutter/foundation`.
 const bool _kIsWeb = bool.fromEnvironment('dart.library.js_interop');

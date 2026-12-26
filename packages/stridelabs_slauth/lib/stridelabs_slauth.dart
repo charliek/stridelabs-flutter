@@ -34,6 +34,7 @@
 /// - [TokenEndpoint] ([TokenExchangeRequest], [TokenResponse],
 ///   [RefreshTokenField]) and [HydraTokenEndpoint] — the token half (exchange,
 ///   refresh), pluggable; Hydra's `/oauth2/token` is the default.
+/// - [TokenRevoker] — optional beside it: revoke the refresh token on logout.
 /// - [AuthEndpointException] — typed endpoint failures: [AuthUnauthorized]
 ///   (dead grant → logout) and [AuthUnavailable] (transient → keep session).
 /// - [TokenStore] and impls ([SecureStorageTokenStore], [FileTokenStore],

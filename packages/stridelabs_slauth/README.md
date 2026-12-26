@@ -206,11 +206,41 @@ the Content-Type sniff misses). `TokenResponse.refreshToken` is a
 (e.g. from the access token's `exp`); with no expiry, `isTokenExpired` is always
 true and no proactive refresh is scheduled.
 
+### Signing out: `TokenRevoker`
+
+`logout()` clears the tokens from memory at once and then from the store. When
+the endpoint is also a `TokenRevoker`, it revokes the refresh token at the
+server (RFC 7009), so a copy of it taken earlier stops working too:
+
+```dart
+abstract interface class TokenRevoker {
+  Future<void> revoke(String refreshToken);
+}
+```
+
+`HydraTokenEndpoint` is one: it posts to slauth's `/oauth2/revoke`, which ends
+every token rotated from that sign-in, so a refresh in flight can't leave a live
+one behind. The person's other sign-ins are untouched. A custom `TokenEndpoint`
+that doesn't implement it only clears this device's copy.
+
+Revoking never stops or delays a sign-out. It is requested once, before the
+store is cleared; nothing waits for the answer, and a failure is only logged.
+`logout()` completes when the store is cleared. Offline, or when the server
+fails, the refresh token stays valid at the server until it expires. No request
+is made for the access token: an API that checks it as a signed token accepts it
+until its own expiry. Only the session in memory is revoked: a `logout()` before
+`restoreFromStorage()`, or during a sign-in that has not finished, clears what is
+stored without a request for it.
+
+`logout()` does not open the end-session page, which ends the browser's shared
+session; the app does (`AuthConfig.endSessionRequest`), before or after. Read
+`idToken` first: `logout()` clears it.
+
 ### `User-Agent`
 
 With `SlauthConfig.appName` set, `HydraTokenEndpoint` (and `HeadlessLogin`'s
 token calls) send `User-Agent: stridelabs_slauth/<version> (<appName>)`, so
-slauth's log shows which app made a token request. `slauthUserAgent(appName)`
+slauth's log shows which app made a token or revocation request. `slauthUserAgent(appName)`
 builds the string and `stridelabsSlauthVersion` is the version in it. Nothing
 is sent when `appName` is null or blank, or on the web, where the browser sets
 that header. An `appName` that cannot sit in an HTTP comment (anything but
