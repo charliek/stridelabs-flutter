@@ -136,7 +136,10 @@ void main() {
       final gate = Completer<void>();
       rig.revoking.onRevoke = (_) => gate.future;
 
-      await rig.svc.logout().timeout(const Duration(seconds: 5));
+      var done = false;
+      unawaited(rig.svc.logout().then((_) => done = true));
+      await pumpEventQueue(); // no time passes: any wait at all shows
+      expect(done, isTrue);
       expect(rig.revoking.revokes, ['r0']);
       rig.expectSignedOut();
       expect(rig.forced, 1);
@@ -154,10 +157,10 @@ void main() {
       final gate = Completer<void>();
       rig.revoking.onRevoke = (_) => gate.future;
 
-      expect(
-        await rig.svc.refreshSession().timeout(const Duration(seconds: 5)),
-        RefreshOutcome.unauthorized,
-      );
+      RefreshOutcome? outcome;
+      unawaited(rig.svc.refreshSession().then((o) => outcome = o));
+      await pumpEventQueue();
+      expect(outcome, RefreshOutcome.unauthorized);
       await rig.svc.storeTokens({
         'access_token': 'a1',
         'refresh_token': 'r1',
