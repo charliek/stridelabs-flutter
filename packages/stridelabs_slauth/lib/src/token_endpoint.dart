@@ -216,8 +216,22 @@ abstract class TokenEndpoint {
   Future<TokenResponse> refresh(String refreshToken);
 }
 
+/// Optional, for a [TokenEndpoint] whose server can revoke a refresh token
+/// (RFC 7009): `AuthService.logout` then revokes the session's token.
+///
+/// Separate from [TokenEndpoint] so that an endpoint without it is still
+/// complete: signing out then only clears this device's copy.
+abstract interface class TokenRevoker {
+  /// Revoke [refreshToken] at the server. Completes when the server has
+  /// accepted it; throws otherwise. `AuthService.logout` calls it once, waits a
+  /// bounded time and ignores a failure, so it needs neither retries nor a
+  /// timeout of its own.
+  Future<void> revoke(String refreshToken);
+}
+
 /// slauth's (Ory Hydra's) `/oauth2/token`, as a public client: no secret, the
-/// PKCE verifier authenticates the exchange.
+/// PKCE verifier authenticates the exchange. Also its `/oauth2/revoke`
+/// ([TokenRevoker]), which ends every token rotated from the same sign-in.
 ///
 /// Error mapping: HTTP 400 (`invalid_grant`) or 401 → [AuthUnauthorized]; any
 /// other non-2xx status, a timeout, a connection error, or a 2xx body that is
@@ -230,11 +244,12 @@ abstract class TokenEndpoint {
 /// `User-Agent: stridelabs_slauth/<version> (<appName>)` (not on the web).
 /// The form is the same whether the config names an audience or a resource:
 /// neither is sent here.
-class HydraTokenEndpoint implements TokenEndpoint {
-  /// Posts to `${config.baseUrl}/oauth2/token`. Pass [dio] to inject a client
-  /// (tests); it is used as-is, so its `baseUrl` must point at slauth. Its
-  /// status policy is overridden per request (see the class doc). Throws an
-  /// [ArgumentError] when [SlauthConfig.appName] cannot be sent as a header.
+class HydraTokenEndpoint implements TokenEndpoint, TokenRevoker {
+  /// Posts to `${config.baseUrl}/oauth2/token` and `/oauth2/revoke`. Pass
+  /// [dio] to inject a client (tests); it is used as-is, so its `baseUrl` must
+  /// point at slauth. Its status policy is overridden per request (see the
+  /// class doc). Throws an [ArgumentError] when [SlauthConfig.appName] cannot
+  /// be sent as a header.
   HydraTokenEndpoint({required SlauthConfig config, Dio? dio})
     : _clientId = config.clientId,
       _userAgent = slauthUserAgent(config.appName),
@@ -253,6 +268,9 @@ class HydraTokenEndpoint implements TokenEndpoint {
 
   /// The token endpoint path, relative to slauth's base URL.
   static const tokenPath = '/oauth2/token';
+
+  /// The revocation endpoint path (RFC 7009), relative to slauth's base URL.
+  static const revokePath = '/oauth2/revoke';
 
   final Dio _dio;
   final String _clientId;
@@ -274,24 +292,58 @@ class HydraTokenEndpoint implements TokenEndpoint {
     'client_id': _clientId,
   });
 
+  @override
+  Future<void> revoke(String refreshToken) => _send(
+    revokePath,
+    {
+      'token': refreshToken,
+      'token_type_hint': 'refresh_token',
+      'client_id': _clientId,
+    },
+    // The answer is an empty 200: nothing to decode.
+    responseType: ResponseType.plain,
+  );
+
   Future<TokenResponse> _post(Map<String, String> form) async {
+    // Force a JSON decode: when Hydra's Content-Type comes back without the
+    // exact `application/json` Dio sniffs for (e.g. behind a proxy), Dio falls
+    // through to a raw String; TokenResponse.fromBody parses that too.
+    // Critical on refresh: Hydra rotates the refresh token on every success
+    // AND has reuse detection, so a 200 dropped on the floor (String vs Map)
+    // would revoke the session.
+    final response = await _send(
+      tokenPath,
+      form,
+      responseType: ResponseType.json,
+    );
+    try {
+      return TokenResponse.fromBody(response.data);
+    } catch (_) {
+      throw AuthUnavailable(
+        statusCode: response.statusCode,
+        malformedResponse: true,
+      );
+    }
+  }
+
+  /// POST [form] to [path]; returns a 2xx response, throws an
+  /// [AuthEndpointException] for anything else.
+  Future<Response<dynamic>> _send(
+    String path,
+    Map<String, String> form, {
+    required ResponseType responseType,
+  }) async {
     final Response<dynamic> response;
     try {
       response = await _dio.post<dynamic>(
-        tokenPath,
+        path,
         data: form,
         options: Options(
           contentType: Headers.formUrlEncodedContentType,
           headers: _userAgent == null ? null : {'User-Agent': _userAgent},
-          // Force a JSON decode: when Hydra's Content-Type comes back without
-          // the exact `application/json` Dio sniffs for (e.g. behind a proxy),
-          // Dio falls through to a raw String; TokenResponse.fromBody parses
-          // that too. Critical on refresh: Hydra rotates the refresh token on
-          // every success AND has reuse detection, so a 200 dropped on the
-          // floor (String vs Map) would revoke the session.
-          responseType: ResponseType.json,
+          responseType: responseType,
           // The endpoint owns its status policy, whatever the injected
-          // client's: only a 2xx is a token response; any other status
+          // client's: only a 2xx is a success; any other status
           // becomes a badResponse DioException carrying that status...
           validateStatus: _isSuccess,
           // ...and its body is never decoded, so an error body that is not
@@ -312,11 +364,7 @@ class HydraTokenEndpoint implements TokenEndpoint {
       // into a plain response: classify its status all the same.
       throw _classify(status, DioExceptionType.badResponse);
     }
-    try {
-      return TokenResponse.fromBody(response.data);
-    } catch (_) {
-      throw AuthUnavailable(statusCode: status, malformedResponse: true);
-    }
+    return response;
   }
 
   static bool _isSuccess(int? status) =>

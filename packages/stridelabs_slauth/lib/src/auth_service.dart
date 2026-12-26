@@ -509,10 +509,27 @@ class AuthService {
     });
   }
 
-  /// Clear all tokens from memory and the store, and cancel the refresh timer
-  /// and any pending refresh retry.
+  /// How long [logout] waits for the server to revoke the refresh token. The
+  /// request itself is not cancelled then, so a slow one can still land.
+  static const revokeTimeout = Duration(seconds: 3);
+
+  /// Sign out: clear all tokens from memory and the store, cancel the refresh
+  /// timer and any pending refresh retry, and revoke the refresh token at the
+  /// server when the endpoint is a [TokenRevoker], so that a copy of it taken
+  /// earlier stops working too.
+  ///
+  /// Memory is cleared as the call starts. The revocation is best effort and
+  /// tried once: it starts before the store is cleared, the clearing doesn't
+  /// wait for it, and a failure is only logged. This completes when the store
+  /// is cleared and the revocation has ended or [revokeTimeout] has passed.
+  /// `onForceLogout` (unless [notify] is false) fires before that wait.
+  ///
+  /// Offline, or when the server doesn't answer, the refresh token stays valid
+  /// there until it expires. The access token is not revoked: it is a signed
+  /// token that ends at its own expiry.
   Future<void> logout({bool notify = true}) async {
     final gen = ++_generation;
+    final refreshToken = _refreshToken;
     _refreshTimer?.cancel();
     _refreshTimer = null;
     _cancelRetry();
@@ -520,6 +537,12 @@ class AuthService {
     _refreshToken = null;
     _idToken = null;
     _expiresAt = null;
+    // Started, not awaited, before the deletions: a server that hangs, or a
+    // process that dies while waiting for it, must not leave the session in
+    // the store. A refresh in flight needs nothing more: slauth revokes every
+    // token of the sign-in, so whichever of the two it handles first, the
+    // token that refresh would return is dead (and _adopt discards it here).
+    final revoked = _revoke(refreshToken);
     // Serialized against _adopt so a concurrent stale write can't slip
     // between our deletions and leave a resurrectable pair on disk.
     await _synchronized(() async {
@@ -544,6 +567,20 @@ class AuthService {
     });
     if (notify) {
       onForceLogout?.call();
+    }
+    await revoked;
+  }
+
+  /// Revoke [refreshToken] at the server, if there is one and the endpoint can
+  /// (see [logout]). Never throws, and completes within [revokeTimeout].
+  Future<void> _revoke(String? refreshToken) async {
+    if (refreshToken == null) return;
+    if (_endpoint case final TokenRevoker revoker) {
+      try {
+        await revoker.revoke(refreshToken).timeout(revokeTimeout);
+      } catch (e) {
+        _logFailure('revoke', e);
+      }
     }
   }
 

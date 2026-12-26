@@ -250,6 +250,17 @@ void main() {
         expectNoCanary();
         svc.dispose();
       });
+
+      // A 200 is a success here, whatever its body: it logs nothing.
+      if (!failure.key.startsWith('200')) {
+        test('revoke on logout: ${failure.key}', () async {
+          final svc = await hydraService(failure.value);
+          await svc.logout();
+          expect(svc.isAuthenticated, isFalse);
+          expectNoCanary();
+          svc.dispose();
+        });
+      }
     }
   });
 
